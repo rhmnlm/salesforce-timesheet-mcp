@@ -2,6 +2,7 @@
   "name": "salesforce-timesheet-mcp",
   "version": "0.1.2",
   "description": "MCP server for Certinia PSA timesheet save/submit via Salesforce REST API",
+  "license": "Unlicense",
   "type": "module",
   "repository": {
     "type": "git",
@@ -19,6 +20,7 @@
     "SKILL.md"
   ],
   "scripts": {
+    "prepublishOnly": "npm run build",
     "build": "tsup",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",

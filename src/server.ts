@@ -1,4 +1,5 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import pkg from "../package.json" with { type: "json" };
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   CallToolRequestSchema,
@@ -161,7 +162,7 @@ function jsonText(data: unknown) {
 
 export function createServer(): Server {
   const server = new Server(
-    { name: "salesforce-timesheet-mcp", version: "0.1.0" },
+    { name: "salesforce-timesheet-mcp", version: pkg.version },
     {
       capabilities: { tools: {} },
       instructions: SERVER_INSTRUCTIONS,

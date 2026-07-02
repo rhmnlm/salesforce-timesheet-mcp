@@ -2,6 +2,56 @@
 
 // src/server.ts
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+
+// package.json
+var package_default = {
+  name: "salesforce-timesheet-mcp",
+  version: "0.1.2",
+  description: "MCP server for Certinia PSA timesheet save/submit via Salesforce REST API",
+  license: "Unlicense",
+  type: "module",
+  repository: {
+    type: "git",
+    url: "git+https://github.com/rhmnlm/salesforce-timesheet-mcp.git"
+  },
+  bugs: {
+    url: "https://github.com/rhmnlm/salesforce-timesheet-mcp/issues"
+  },
+  homepage: "https://github.com/rhmnlm/salesforce-timesheet-mcp#readme",
+  bin: {
+    "salesforce-timesheet-mcp": "./dist/index.js"
+  },
+  files: [
+    "dist",
+    "SKILL.md"
+  ],
+  scripts: {
+    prepublishOnly: "npm run build",
+    build: "tsup",
+    dev: "tsx src/index.ts",
+    start: "node dist/index.js",
+    test: "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    typecheck: "tsc --noEmit"
+  },
+  engines: {
+    node: ">=20"
+  },
+  dependencies: {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    zod: "^3.24.2"
+  },
+  devDependencies: {
+    "@types/node": "^22.13.10",
+    tsup: "^8.4.0",
+    tsx: "^4.19.3",
+    typescript: "^5.8.2",
+    vitest: "^3.0.9"
+  }
+};
+
+// src/server.ts
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   CallToolRequestSchema,
@@ -965,7 +1015,7 @@ function jsonText(data) {
 }
 function createServer() {
   const server = new Server(
-    { name: "salesforce-timesheet-mcp", version: "0.1.0" },
+    { name: "salesforce-timesheet-mcp", version: package_default.version },
     {
       capabilities: { tools: {} },
       instructions: SERVER_INSTRUCTIONS
