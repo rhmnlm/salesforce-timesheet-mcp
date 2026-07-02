@@ -5,6 +5,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import { clientErrorMessage } from "./errors.js";
 import { logError } from "./logger.js";
 import {
   buildSubmitSummary,
@@ -18,6 +19,7 @@ import {
 } from "./salesforce/timecard.js";
 import {
   getTimecardSchema,
+  headerIdSchema,
   listTasksSchema,
   saveTimecardSchema,
   submitTimecardSchema,
@@ -204,8 +206,8 @@ export function createServer(): Server {
         }
 
         case "get_submit_summary": {
-          const headerId = zString(args, "headerId");
-          const summary = await buildSubmitSummary(headerId);
+          const input = headerIdSchema.parse(args);
+          const summary = await buildSubmitSummary(input.headerId);
           return jsonText(summary);
         }
 
@@ -228,26 +230,14 @@ export function createServer(): Server {
       if (err instanceof TimecardBlockedError) {
         return jsonText({ ...err.details, error: err.message });
       }
-      const message = err instanceof Error ? err.message : String(err);
       return {
-        content: [{ type: "text", text: `Error: ${message}` }],
+        content: [{ type: "text", text: `Error: ${clientErrorMessage(err)}` }],
         isError: true,
       };
     }
   });
 
   return server;
-}
-
-function zString(args: unknown, key: string): string {
-  if (!args || typeof args !== "object" || !(key in args)) {
-    throw new Error(`Missing ${key}`);
-  }
-  const value = (args as Record<string, unknown>)[key];
-  if (typeof value !== "string") {
-    throw new Error(`${key} must be a string`);
-  }
-  return value;
 }
 
 export async function runServer(): Promise<void> {

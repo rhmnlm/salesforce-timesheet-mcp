@@ -1,8 +1,16 @@
 {
   "name": "salesforce-timesheet-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "MCP server for Certinia PSA timesheet save/submit via Salesforce REST API",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rhmnlm/salesforce-timesheet-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rhmnlm/salesforce-timesheet-mcp/issues"
+  },
+  "homepage": "https://github.com/rhmnlm/salesforce-timesheet-mcp#readme",
   "bin": {
     "salesforce-timesheet-mcp": "./dist/index.js"
   },

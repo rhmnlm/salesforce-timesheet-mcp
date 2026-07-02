@@ -11,12 +11,21 @@ import { buildHeaderHourPatch, totalFromHeaderPatch } from "../sync-header-hours
 import { weekRangeFromEnding } from "../week.js";
 import { assignmentOpenStatusSoql } from "./assignments.js";
 import {
+  assertAssignmentAccessible,
+  assertAssignmentProject,
+  assertHeaderOwnedByUser,
+  assertProjectTaskOnAssignment,
+  assertTaskTimeOnHeader,
+} from "./authorization.js";
+import {
   createRecord,
   getRecord,
   getUserId,
   patchRecord,
   soql,
 } from "./client.js";
+import { getResourceContactId } from "./resource.js";
+import { soqlDateLiteral, soqlIdLiteral } from "./soql.js";
 
 export interface AssignmentRow {
   Id: string;
@@ -108,25 +117,17 @@ export class TimecardBlockedError extends Error {
   }
 }
 
-export async function getResourceContactId(): Promise<string> {
-  const userId = await getUserId();
-  const result = await soql<{ Id: string }>(
-    `SELECT Id FROM Contact WHERE pse__Salesforce_User__c='${userId}' LIMIT 1`,
-  );
-  if (!result.records.length) {
-    throw new Error(`No PSA resource Contact found for user ${userId}`);
-  }
-  return result.records[0].Id;
-}
+export { getResourceContactId } from "./resource.js";
 
 export async function listAssignments(): Promise<ListAssignmentsResult> {
   const resourceId = await getResourceContactId();
   const statusFilter = assignmentOpenStatusSoql();
+  const resource = soqlIdLiteral(resourceId, "resourceId");
   const open = await soql<AssignmentRow>(
-    `SELECT Id,Name,pse__Project__c,pse__Project__r.Name,pse__Status__c FROM pse__Assignment__c WHERE pse__Resource__c='${resourceId}' AND ${statusFilter} ORDER BY pse__Project__r.Name`,
+    `SELECT Id,Name,pse__Project__c,pse__Project__r.Name,pse__Status__c FROM pse__Assignment__c WHERE pse__Resource__c=${resource} AND ${statusFilter} ORDER BY pse__Project__r.Name`,
   );
   const all = await soql<AssignmentRow>(
-    `SELECT Id,pse__Status__c FROM pse__Assignment__c WHERE pse__Resource__c='${resourceId}'`,
+    `SELECT Id,pse__Status__c FROM pse__Assignment__c WHERE pse__Resource__c=${resource}`,
   );
   const statusesSeen = [...new Set(all.records.map((r) => r.pse__Status__c).filter(Boolean))];
   return {
@@ -141,8 +142,9 @@ export async function listAssignments(): Promise<ListAssignmentsResult> {
 }
 
 export async function listTasks(assignmentId: string): Promise<TaskAssignmentRow[]> {
+  await assertAssignmentAccessible(assignmentId);
   const result = await soql<TaskAssignmentRow>(
-    `SELECT Id,Name,pse__Project_Task__c,pse__Project_Task__r.Name FROM pse__Project_Task_Assignment__c WHERE pse__Assignment__c='${assignmentId}' ORDER BY pse__Project_Task__r.Name`,
+    `SELECT Id,Name,pse__Project_Task__c,pse__Project_Task__r.Name FROM pse__Project_Task_Assignment__c WHERE pse__Assignment__c=${soqlIdLiteral(assignmentId, "assignmentId")} ORDER BY pse__Project_Task__r.Name`,
   );
   return result.records;
 }
@@ -182,14 +184,14 @@ export async function getTimecardByWeekEnding(
 ): Promise<{ header: EnrichedHeader | null; taskTimes: Array<Record<string, unknown>> }> {
   const userId = await getUserId();
   const headers = await soql<TimecardHeaderRow>(
-    `SELECT Id,Name,pse__Start_Date__c,pse__End_Date__c,pse__Status__c,pse__Submitted__c,pse__Assignment__c,pse__Project__c,pse__Assignment__r.Name,pse__Project__r.Name,pse__Total_Hours__c,pse__Project_Task_Hours__c,pse__Monday_Notes__c,pse__Tuesday_Notes__c,pse__Wednesday_Notes__c,pse__Thursday_Notes__c,pse__Friday_Notes__c FROM pse__Timecard_Header__c WHERE OwnerId='${userId}' AND pse__End_Date__c=${weekEnding}`,
+    `SELECT Id,Name,pse__Start_Date__c,pse__End_Date__c,pse__Status__c,pse__Submitted__c,pse__Assignment__c,pse__Project__c,pse__Assignment__r.Name,pse__Project__r.Name,pse__Total_Hours__c,pse__Project_Task_Hours__c,pse__Monday_Notes__c,pse__Tuesday_Notes__c,pse__Wednesday_Notes__c,pse__Thursday_Notes__c,pse__Friday_Notes__c FROM pse__Timecard_Header__c WHERE OwnerId=${soqlIdLiteral(userId, "userId")} AND pse__End_Date__c=${soqlDateLiteral(weekEnding)}`,
   );
   const raw = headers.records[0] ?? null;
   if (!raw) {
     return { header: null, taskTimes: [] };
   }
   const tasks = await soql<TaskTimeRow>(
-    `SELECT Id,pse__Project_Task__c,pse__Project_Task__r.Name,pse__Project_Task_Assignment__c,pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c='${raw.Id}'`,
+    `SELECT Id,pse__Project_Task__c,pse__Project_Task__r.Name,pse__Project_Task_Assignment__c,pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c=${soqlIdLiteral(raw.Id, "headerId")}`,
   );
   return {
     header: enrichHeader(raw),
@@ -247,6 +249,7 @@ export async function saveTimecard(input: SaveTimecardInput): Promise<{
 
   let headerId = input.headerId;
   if (headerId) {
+    await assertHeaderOwnedByUser(headerId);
     await assertHeaderCanSave(headerId);
   } else {
     if (!input.assignmentId || !input.projectId) {
@@ -255,6 +258,8 @@ export async function saveTimecard(input: SaveTimecardInput): Promise<{
         `Cannot create timecard: assignmentId and projectId are required. list_assignments returned ${assignments.length} open assignment(s) (statuses in org: ${diagnostics.statusesSeen.join(", ") || "none"}).`,
       );
     }
+    await assertAssignmentAccessible(input.assignmentId);
+    await assertAssignmentProject(input.assignmentId, input.projectId);
   }
 
   if (!headerId) {
@@ -275,8 +280,21 @@ export async function saveTimecard(input: SaveTimecardInput): Promise<{
     await patchRecord("pse__Timecard_Header__c", headerId, notesToSalesforceFields(input.notesByDay));
   }
 
+  const assignmentIdForTasks =
+    input.assignmentId ??
+    (
+      await getRecord<{ pse__Assignment__c?: string }>("pse__Timecard_Header__c", headerId, [
+        "pse__Assignment__c",
+      ])
+    ).pse__Assignment__c;
+
+  if (!assignmentIdForTasks) {
+    throw new Error("Timecard has no assignment; cannot save task hours");
+  }
+
   const taskTimeIds: string[] = [];
   for (const task of input.tasks) {
+    await assertProjectTaskOnAssignment(task.projectTaskId, assignmentIdForTasks);
     const payload = {
       pse__Timecard__c: headerId,
       pse__Project_Task__c: task.projectTaskId,
@@ -288,6 +306,7 @@ export async function saveTimecard(input: SaveTimecardInput): Promise<{
     };
 
     if (task.taskTimeId) {
+      await assertTaskTimeOnHeader(task.taskTimeId, headerId);
       await patchRecord("pse__Task_Time__c", task.taskTimeId, hoursToSalesforceFields(task.hoursByDay));
       taskTimeIds.push(task.taskTimeId);
     } else {
@@ -306,8 +325,9 @@ export async function saveTimecard(input: SaveTimecardInput): Promise<{
 }
 
 export async function syncHeaderHours(headerId: string): Promise<Record<string, number>> {
+  await assertHeaderOwnedByUser(headerId);
   const tasks = await soql<Record<string, number | null>>(
-    `SELECT pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c='${headerId}'`,
+    `SELECT pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c=${soqlIdLiteral(headerId, "headerId")}`,
   );
   const patch = buildHeaderHourPatch(tasks.records);
   await patchRecord("pse__Timecard_Header__c", headerId, patch);
@@ -315,6 +335,7 @@ export async function syncHeaderHours(headerId: string): Promise<Record<string, 
 }
 
 export async function submitTimecard(headerId: string): Promise<void> {
+  await assertHeaderOwnedByUser(headerId);
   const header = await getRecord<TimecardHeaderRow>("pse__Timecard_Header__c", headerId, [
     "pse__Status__c",
     "pse__Submitted__c",
@@ -329,6 +350,7 @@ export async function submitTimecard(headerId: string): Promise<void> {
 }
 
 export async function buildSubmitSummary(headerId: string): Promise<Record<string, unknown>> {
+  await assertHeaderOwnedByUser(headerId);
   const header = await getRecord<TimecardHeaderRow & Record<string, unknown>>(
     "pse__Timecard_Header__c",
     headerId,
@@ -347,7 +369,7 @@ export async function buildSubmitSummary(headerId: string): Promise<Record<strin
     ],
   );
   const tasks = await soql<TaskTimeRow>(
-    `SELECT Id,pse__Project_Task__r.Name,pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c='${headerId}'`,
+    `SELECT Id,pse__Project_Task__r.Name,pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c=${soqlIdLiteral(headerId, "headerId")}`,
   );
   return {
     header: {

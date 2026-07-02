@@ -1,6 +1,7 @@
 import type { SalesforceConfig } from "../config.js";
 import { loadConfig } from "../config.js";
 import { debug } from "../logger.js";
+import { assertSalesforceId } from "./soql.js";
 import { soapLogin, type SalesforceSession } from "./login.js";
 
 let cached: SalesforceSession | null = null;
@@ -125,6 +126,7 @@ export async function patchRecord(
   id: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
+  assertSalesforceId(id, "record Id");
   const config = loadConfig();
   await requestJson(
     `/services/data/v${config.apiVersion}/sobjects/${objectName}/${id}`,
@@ -137,6 +139,7 @@ export async function getRecord<T = Record<string, unknown>>(
   id: string,
   fields?: string[],
 ): Promise<T> {
+  assertSalesforceId(id, "record Id");
   const config = loadConfig();
   const fieldQuery = fields?.length ? `?fields=${fields.join(",")}` : "";
   return requestJson<T>(

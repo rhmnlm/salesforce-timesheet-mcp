@@ -19,6 +19,7 @@ Works with any stdio MCP harness: **Cursor**, **Claude Desktop / Claude Code**, 
 | `SF_SECURITY_TOKEN` | yes | Token from email (concatenated at login, not stored) |
 | `SF_API_VERSION` | no | Default `60.0` |
 | `SF_SANDBOX` | no | Set `1` for sandbox (`test.salesforce.com`) |
+| `SF_LOGIN_URL` | no | Override SOAP login URL (HTTPS only; host must be `login.salesforce.com` or `test.salesforce.com`) |
 | `SF_DEBUG` | no | Set `1` for stderr debug logs (secrets redacted) |
 
 **Session** is in-memory only (re-login on process start or 401). Do not set `SF_SESSION`.
@@ -37,12 +38,26 @@ export SF_SECURITY_TOKEN="your_token"
 
 Harness MCP configs can omit the `env` block if they inherit your shell environment.
 
+**Security:** Keep credentials out of MCP JSON config files when possible — use shell env vars or your harness’s secret store. Each MCP client that can invoke tools runs with full Salesforce access for that user.
+
 ## Install (production)
 
-From company Bitbucket:
+From npm (after publish):
 
 ```bash
-npm install -g git+ssh://git@bitbucket.org/YOUR_ORG/salesforce-timesheet-mcp.git#v0.1.1
+npm install -g salesforce-timesheet-mcp
+```
+
+From GitHub:
+
+```bash
+npm install -g github:rhmnlm/salesforce-timesheet-mcp
+```
+
+Or a tagged release:
+
+```bash
+npm install -g github:rhmnlm/salesforce-timesheet-mcp#v0.1.2
 ```
 
 ## Development
@@ -173,4 +188,4 @@ Copy `SKILL.md` to your agent skills folder. Planned v0.2: `salesforce-timesheet
 
 ## License
 
-Internal / company use.
+See [LICENSE](LICENSE).

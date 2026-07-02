@@ -1,29 +1,36 @@
 import { z } from "zod";
+import { SF_ID_RE } from "../salesforce/soql.js";
+
+export const salesforceIdSchema = z
+  .string()
+  .regex(SF_ID_RE, "Invalid Salesforce Id");
+
+const MAX_HOURS_PER_DAY = 24;
 
 const dayHoursSchema = z
   .object({
-    sunday: z.number().min(0).optional(),
-    monday: z.number().min(0).optional(),
-    tuesday: z.number().min(0).optional(),
-    wednesday: z.number().min(0).optional(),
-    thursday: z.number().min(0).optional(),
-    friday: z.number().min(0).optional(),
-    saturday: z.number().min(0).optional(),
+    sunday: z.number().min(0).max(MAX_HOURS_PER_DAY).optional(),
+    monday: z.number().min(0).max(MAX_HOURS_PER_DAY).optional(),
+    tuesday: z.number().min(0).max(MAX_HOURS_PER_DAY).optional(),
+    wednesday: z.number().min(0).max(MAX_HOURS_PER_DAY).optional(),
+    thursday: z.number().min(0).max(MAX_HOURS_PER_DAY).optional(),
+    friday: z.number().min(0).max(MAX_HOURS_PER_DAY).optional(),
+    saturday: z.number().min(0).max(MAX_HOURS_PER_DAY).optional(),
   })
   .strict();
 
 const dayNotesSchema = z
   .object({
-    monday: z.string().optional(),
-    tuesday: z.string().optional(),
-    wednesday: z.string().optional(),
-    thursday: z.string().optional(),
-    friday: z.string().optional(),
+    monday: z.string().max(1000).optional(),
+    tuesday: z.string().max(1000).optional(),
+    wednesday: z.string().max(1000).optional(),
+    thursday: z.string().max(1000).optional(),
+    friday: z.string().max(1000).optional(),
   })
   .strict();
 
 export const listTasksSchema = z.object({
-  assignmentId: z.string().min(15).describe("pse__Assignment__c Id"),
+  assignmentId: salesforceIdSchema.describe("pse__Assignment__c Id"),
 });
 
 export const getTimecardSchema = z.object({
@@ -34,15 +41,11 @@ export const getTimecardSchema = z.object({
 });
 
 const taskEntrySchema = z.object({
-  projectTaskId: z.string().min(15).describe("pse__Project_Task__c Id"),
-  projectTaskAssignmentId: z
-    .string()
-    .min(15)
+  projectTaskId: salesforceIdSchema.describe("pse__Project_Task__c Id"),
+  projectTaskAssignmentId: salesforceIdSchema
     .optional()
     .describe("pse__Project_Task_Assignment__c Id"),
-  taskTimeId: z
-    .string()
-    .min(15)
+  taskTimeId: salesforceIdSchema
     .optional()
     .describe("Existing pse__Task_Time__c Id when updating"),
   hoursByDay: dayHoursSchema.describe("Hours on the task row per day"),
@@ -54,19 +57,13 @@ export const saveTimecardSchema = z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .describe("Week ending Saturday date (YYYY-MM-DD)"),
-    assignmentId: z
-      .string()
-      .min(15)
+    assignmentId: salesforceIdSchema
       .optional()
       .describe("Required when creating; omit when updating with headerId"),
-    projectId: z
-      .string()
-      .min(15)
+    projectId: salesforceIdSchema
       .optional()
       .describe("Required when creating; omit when updating with headerId"),
-    headerId: z
-      .string()
-      .min(15)
+    headerId: salesforceIdSchema
       .optional()
       .describe("Existing header Id to update; omit to create"),
     notesByDay: dayNotesSchema
@@ -82,16 +79,20 @@ export const saveTimecardSchema = z
   });
 
 export const syncHeaderHoursSchema = z.object({
-  headerId: z.string().min(15),
+  headerId: salesforceIdSchema,
 });
 
 export const submitTimecardSchema = z.object({
-  headerId: z.string().min(15),
+  headerId: salesforceIdSchema,
   confirmed: z
     .literal(true)
     .describe(
       "Must be true only after the user has reviewed a full summary and explicitly approved submission",
     ),
+});
+
+export const headerIdSchema = z.object({
+  headerId: salesforceIdSchema,
 });
 
 export function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
