@@ -10,6 +10,7 @@ import { clientErrorMessage } from "./errors.js";
 import { logError } from "./logger.js";
 import {
   buildSubmitSummary,
+  deleteTimecard,
   getTimecardByWeekEnding,
   listAssignments,
   listTasks,
@@ -19,6 +20,7 @@ import {
   TimecardBlockedError,
 } from "./salesforce/timecard.js";
 import {
+  deleteTimecardSchema,
   getTimecardSchema,
   headerIdSchema,
   listTasksSchema,
@@ -51,7 +53,7 @@ const TOOLS = [
   {
     name: "get_timecard",
     description:
-      "Get timecard for week ending Saturday: header (assignmentId, projectId, editable, canSave, canSubmit) and task rows with taskTimeId for updates.",
+      "Get timecard for week ending Saturday: header (assignmentId, projectId, editable, canSave, canSubmit, canDelete) and task rows with taskTimeId for updates.",
     inputSchema: {
       type: "object",
       properties: {
@@ -144,6 +146,24 @@ const TOOLS = [
     },
   },
   {
+    name: "delete_timecard",
+    description:
+      "Delete a Saved timecard and its task rows. Only when get_timecard.canDelete is true. Requires confirmed: true after user explicitly approves deletion.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        headerId: { type: "string" },
+        confirmed: {
+          type: "boolean",
+          enum: [true],
+          description: "Must be true after user explicitly approves deletion",
+        },
+      },
+      required: ["headerId", "confirmed"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_submit_summary",
     description:
       "Build a human-readable summary of a timecard for user review before submit_timecard.",
@@ -221,6 +241,12 @@ export function createServer(): Server {
             headerId: input.headerId,
             submittedSummary: summary,
           });
+        }
+
+        case "delete_timecard": {
+          const input = deleteTimecardSchema.parse(args);
+          const result = await deleteTimecard(input.headerId);
+          return jsonText({ status: "Deleted", ...result });
         }
 
         default:

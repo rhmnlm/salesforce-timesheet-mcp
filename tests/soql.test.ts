@@ -27,8 +27,8 @@ describe("soqlIdLiteral", () => {
 });
 
 describe("soqlDateLiteral", () => {
-  it("quotes ISO dates", () => {
-    expect(soqlDateLiteral("2026-07-04")).toBe("'2026-07-04'");
+  it("returns unquoted ISO dates for SOQL date literals", () => {
+    expect(soqlDateLiteral("2026-07-04")).toBe("2026-07-04");
   });
 
   it("rejects malformed dates", () => {

@@ -91,6 +91,15 @@ export const submitTimecardSchema = z.object({
     ),
 });
 
+export const deleteTimecardSchema = z.object({
+  headerId: salesforceIdSchema,
+  confirmed: z
+    .literal(true)
+    .describe(
+      "Must be true only after the user has explicitly approved deleting this Saved timecard",
+    ),
+});
+
 export const headerIdSchema = z.object({
   headerId: salesforceIdSchema,
 });

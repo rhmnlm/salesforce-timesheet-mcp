@@ -6,7 +6,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 // package.json
 var package_default = {
   name: "salesforce-timesheet-mcp",
-  version: "0.1.2",
+  version: "0.1.3",
   description: "MCP server for Certinia PSA timesheet save/submit via Salesforce REST API",
   license: "Unlicense",
   type: "module",
@@ -65,19 +65,22 @@ Use MCP tools only. Never call Salesforce SOAP, REST, or SOQL from the shell. If
 
 Workflow:
 1. Confirm week ending (Saturday YYYY-MM-DD). PSA weeks are Sunday\u2013Saturday.
-2. get_timecard(weekEnding) \u2014 check editable, canSave, assignmentId, projectId, existing task rows.
+2. get_timecard(weekEnding) \u2014 check editable, canSave, canDelete, assignmentId, projectId, existing task rows.
 3. If header exists and canSave is false (Approved/Submitted) \u2014 STOP. Tell the user the week is locked.
 4. list_assignments \u2014 always ask the user which assignment to use, even if only one billable project appears (they may be on PTO or logging to a different project that week). Never auto-pick an assignment.
 5. list_tasks(assignmentId) \u2014 user picks task(s).
 6. save_timecard \u2014 notes on header, hours on tasks. Never submits.
 7. submit_timecard ONLY if user explicitly asks, after get_submit_summary and user confirmation.
+8. delete_timecard ONLY if user explicitly asks to delete a Saved draft, after confirming week/assignment and get_timecard.canDelete is true.
 
 Before saving, always confirm with the user: week ending, assignment (always ask \u2014 include PTO vs project), task(s), hours per day, notes per day (header only).
 
 Never call save_timecard on Approved or Submitted timecards (get_timecard.canSave will be false).
+Never call delete_timecard unless the user explicitly asks to delete and get_timecard.canDelete is true.
 Never call submit_timecard unless the user explicitly asks to submit.
 Before submit_timecard: present get_submit_summary to the user and wait for explicit approval.
-submit_timecard requires confirmed: true only after that summary is approved.`;
+submit_timecard requires confirmed: true only after that summary is approved.
+delete_timecard requires confirmed: true only after the user explicitly approves deletion.`;
 
 // src/errors.ts
 import { ZodError } from "zod";
@@ -171,7 +174,7 @@ function soqlDateLiteral(isoDate) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
     throw new Error(`Invalid date "${isoDate}". Use YYYY-MM-DD.`);
   }
-  return soqlStringLiteral(isoDate);
+  return isoDate;
 }
 
 // src/salesforce/login.ts
@@ -310,6 +313,14 @@ async function patchRecord(objectName, id, payload) {
   await requestJson(
     `/services/data/v${config.apiVersion}/sobjects/${objectName}/${id}`,
     { method: "PATCH", body: JSON.stringify(payload) }
+  );
+}
+async function deleteRecord(objectName, id) {
+  assertSalesforceId(id, "record Id");
+  const config = loadConfig();
+  await requestJson(
+    `/services/data/v${config.apiVersion}/sobjects/${objectName}/${id}`,
+    { method: "DELETE" }
   );
 }
 async function getRecord(objectName, id, fields) {
@@ -470,6 +481,7 @@ function headerEditability(status, submitted) {
       editable: false,
       canSave: false,
       canSubmit: false,
+      canDelete: false,
       blockReason: "approved",
       message: "Timecard is approved and locked. Contact your admin to recall or adjust."
     };
@@ -479,6 +491,7 @@ function headerEditability(status, submitted) {
       editable: false,
       canSave: false,
       canSubmit: false,
+      canDelete: false,
       blockReason: "submitted",
       message: "Timecard is submitted and locked until recalled."
     };
@@ -486,7 +499,8 @@ function headerEditability(status, submitted) {
   return {
     editable: true,
     canSave: true,
-    canSubmit: status === "Saved"
+    canSubmit: status === "Saved",
+    canDelete: status === "Saved" && !submitted
   };
 }
 
@@ -624,6 +638,7 @@ function enrichHeader(header) {
     editable: edit.editable,
     canSave: edit.canSave,
     canSubmit: edit.canSubmit,
+    canDelete: edit.canDelete,
     blockReason: edit.blockReason,
     blockMessage: edit.message
   };
@@ -662,6 +677,22 @@ async function assertHeaderCanSave(headerId) {
       status: header.pse__Status__c,
       message: edit.message
     });
+  }
+}
+async function assertHeaderCanDelete(headerId) {
+  const header = await getRecord("pse__Timecard_Header__c", headerId, ["pse__Status__c", "pse__Submitted__c"]);
+  const edit = headerEditability(header.pse__Status__c, header.pse__Submitted__c);
+  if (!edit.canDelete) {
+    throw new TimecardBlockedError(
+      edit.canSave ? "Only Saved timecards can be deleted. Rejected timecards must be edited or recalled first." : edit.message ?? "Timecard cannot be deleted",
+      {
+        blocked: true,
+        reason: edit.blockReason ?? "locked",
+        headerId,
+        status: header.pse__Status__c,
+        message: edit.message
+      }
+    );
   }
 }
 async function saveTimecard(input) {
@@ -739,6 +770,21 @@ async function syncHeaderHours(headerId) {
   const patch = buildHeaderHourPatch(tasks.records);
   await patchRecord("pse__Timecard_Header__c", headerId, patch);
   return patch;
+}
+async function deleteTimecard(headerId) {
+  await assertHeaderOwnedByUser(headerId);
+  await assertHeaderCanDelete(headerId);
+  const tasks = await soql(
+    `SELECT Id FROM pse__Task_Time__c WHERE pse__Timecard__c=${soqlIdLiteral(headerId, "headerId")}`
+  );
+  for (const task of tasks.records) {
+    await deleteRecord("pse__Task_Time__c", task.Id);
+  }
+  await deleteRecord("pse__Timecard_Header__c", headerId);
+  return {
+    headerId,
+    deletedTaskCount: tasks.records.length
+  };
 }
 async function submitTimecard(headerId) {
   await assertHeaderOwnedByUser(headerId);
@@ -885,6 +931,12 @@ var submitTimecardSchema = z.object({
     "Must be true only after the user has reviewed a full summary and explicitly approved submission"
   )
 });
+var deleteTimecardSchema = z.object({
+  headerId: salesforceIdSchema,
+  confirmed: z.literal(true).describe(
+    "Must be true only after the user has explicitly approved deleting this Saved timecard"
+  )
+});
 var headerIdSchema = z.object({
   headerId: salesforceIdSchema
 });
@@ -910,7 +962,7 @@ var TOOLS = [
   },
   {
     name: "get_timecard",
-    description: "Get timecard for week ending Saturday: header (assignmentId, projectId, editable, canSave, canSubmit) and task rows with taskTimeId for updates.",
+    description: "Get timecard for week ending Saturday: header (assignmentId, projectId, editable, canSave, canSubmit, canDelete) and task rows with taskTimeId for updates.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1000,6 +1052,23 @@ var TOOLS = [
     }
   },
   {
+    name: "delete_timecard",
+    description: "Delete a Saved timecard and its task rows. Only when get_timecard.canDelete is true. Requires confirmed: true after user explicitly approves deletion.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        headerId: { type: "string" },
+        confirmed: {
+          type: "boolean",
+          enum: [true],
+          description: "Must be true after user explicitly approves deletion"
+        }
+      },
+      required: ["headerId", "confirmed"],
+      additionalProperties: false
+    }
+  },
+  {
     name: "get_submit_summary",
     description: "Build a human-readable summary of a timecard for user review before submit_timecard.",
     inputSchema: {
@@ -1065,6 +1134,11 @@ function createServer() {
             headerId: input.headerId,
             submittedSummary: summary
           });
+        }
+        case "delete_timecard": {
+          const input = deleteTimecardSchema.parse(args);
+          const result = await deleteTimecard(input.headerId);
+          return jsonText({ status: "Deleted", ...result });
         }
         default:
           throw new Error(`Unknown tool: ${name}`);

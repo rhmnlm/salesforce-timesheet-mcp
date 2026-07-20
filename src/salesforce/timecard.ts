@@ -19,6 +19,7 @@ import {
 } from "./authorization.js";
 import {
   createRecord,
+  deleteRecord,
   getRecord,
   getUserId,
   patchRecord,
@@ -93,6 +94,7 @@ export interface EnrichedHeader {
   editable: boolean;
   canSave: boolean;
   canSubmit: boolean;
+  canDelete: boolean;
   blockReason?: string;
   blockMessage?: string;
 }
@@ -174,6 +176,7 @@ export function enrichHeader(header: TimecardHeaderRow): EnrichedHeader {
     editable: edit.editable,
     canSave: edit.canSave,
     canSubmit: edit.canSubmit,
+    canDelete: edit.canDelete,
     blockReason: edit.blockReason,
     blockMessage: edit.message,
   };
@@ -219,6 +222,28 @@ export async function assertHeaderCanSave(headerId: string): Promise<void> {
       status: header.pse__Status__c,
       message: edit.message,
     });
+  }
+}
+
+export async function assertHeaderCanDelete(headerId: string): Promise<void> {
+  const header = await getRecord<{
+    pse__Status__c: string;
+    pse__Submitted__c: boolean;
+  }>("pse__Timecard_Header__c", headerId, ["pse__Status__c", "pse__Submitted__c"]);
+  const edit = headerEditability(header.pse__Status__c, header.pse__Submitted__c);
+  if (!edit.canDelete) {
+    throw new TimecardBlockedError(
+      edit.canSave
+        ? "Only Saved timecards can be deleted. Rejected timecards must be edited or recalled first."
+        : (edit.message ?? "Timecard cannot be deleted"),
+      {
+        blocked: true,
+        reason: edit.blockReason ?? "locked",
+        headerId,
+        status: header.pse__Status__c,
+        message: edit.message,
+      },
+    );
   }
 }
 
@@ -332,6 +357,29 @@ export async function syncHeaderHours(headerId: string): Promise<Record<string, 
   const patch = buildHeaderHourPatch(tasks.records);
   await patchRecord("pse__Timecard_Header__c", headerId, patch);
   return patch;
+}
+
+export async function deleteTimecard(headerId: string): Promise<{
+  headerId: string;
+  deletedTaskCount: number;
+}> {
+  await assertHeaderOwnedByUser(headerId);
+  await assertHeaderCanDelete(headerId);
+
+  const tasks = await soql<{ Id: string }>(
+    `SELECT Id FROM pse__Task_Time__c WHERE pse__Timecard__c=${soqlIdLiteral(headerId, "headerId")}`,
+  );
+
+  for (const task of tasks.records) {
+    await deleteRecord("pse__Task_Time__c", task.Id);
+  }
+
+  await deleteRecord("pse__Timecard_Header__c", headerId);
+
+  return {
+    headerId,
+    deletedTaskCount: tasks.records.length,
+  };
 }
 
 export async function submitTimecard(headerId: string): Promise<void> {

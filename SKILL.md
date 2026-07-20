@@ -21,7 +21,7 @@ PSA weeks are **Sunday–Saturday**. `weekEnding` must be a **Saturday** (`YYYY-
 ## Save workflow
 
 1. Confirm week ending (Saturday) with the user.
-2. `get_timecard` — check if a card exists; read `canSave`, `assignmentId`, `projectId`, `taskTimeId` for updates.
+2. `get_timecard` — check if a card exists; read `canSave`, `canDelete`, `assignmentId`, `projectId`, `taskTimeId` for updates.
 3. If `canSave` is false (Approved/Submitted) — **stop**. Tell the user the week is locked.
 4. `list_assignments` — **always ask** which assignment (project vs PTO, etc.); never auto-pick.
 5. `list_tasks` — ask which project task(s).
@@ -41,9 +41,16 @@ Hours on `tasks[].hoursByDay`. Notes on `notesByDay` only.
 2. Wait for explicit approval.
 3. `submit_timecard` with `confirmed: true` only after approval.
 
+## Delete workflow
+
+1. `get_timecard` — confirm `canDelete` is true (Saved draft only).
+2. Confirm with the user that they want to permanently delete the timecard for that week.
+3. `delete_timecard` with `confirmed: true` only after explicit approval.
+
 ## Rules
 
 - Never call `save_timecard` when `get_timecard` shows Approved or Submitted.
+- Never call `delete_timecard` unless the user explicitly asks and `canDelete` is true.
 - Never call `submit_timecard` unless the user explicitly asks to submit.
 - Never auto-select an assignment — user may be on PTO.
 - If `list_assignments` is empty and no existing timecard for the week, stop and report diagnostics.

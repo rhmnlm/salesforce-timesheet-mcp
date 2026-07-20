@@ -134,6 +134,15 @@ export async function patchRecord(
   );
 }
 
+export async function deleteRecord(objectName: string, id: string): Promise<void> {
+  assertSalesforceId(id, "record Id");
+  const config = loadConfig();
+  await requestJson(
+    `/services/data/v${config.apiVersion}/sobjects/${objectName}/${id}`,
+    { method: "DELETE" },
+  );
+}
+
 export async function getRecord<T = Record<string, unknown>>(
   objectName: string,
   id: string,

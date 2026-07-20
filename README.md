@@ -129,11 +129,12 @@ Same JSON shape; config file path depends on the harness. Launch from a shell th
 |------|---------|
 | `list_assignments` | Open assignments + diagnostics (Scheduled/Tentative/Active) |
 | `list_tasks` | Project tasks under an assignment |
-| `get_timecard` | Header (`assignmentId`, `canSave`, …) + task rows for a week |
+| `get_timecard` | Header (`assignmentId`, `canSave`, `canDelete`, …) + task rows for a week |
 | `save_timecard` | Create/update Saved timecard; syncs header hours from tasks |
 | `sync_header_hours` | Re-sum task hours onto header (also runs inside `save_timecard`) |
 | `get_submit_summary` | Summary for user review before submit |
 | `submit_timecard` | Submit (`confirmed: true` required after user approval) |
+| `delete_timecard` | Delete Saved draft (`confirmed: true` required after user approval) |
 
 Server `instructions` tell the agent to always ask which assignment, never submit without explicit approval.
 

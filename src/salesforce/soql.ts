@@ -18,10 +18,10 @@ export function soqlIdLiteral(id: string, label = "Id"): string {
   return soqlStringLiteral(id);
 }
 
-/** ISO date (YYYY-MM-DD) as a quoted SOQL date literal. */
+/** ISO date (YYYY-MM-DD) as an unquoted SOQL date literal. */
 export function soqlDateLiteral(isoDate: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
     throw new Error(`Invalid date "${isoDate}". Use YYYY-MM-DD.`);
   }
-  return soqlStringLiteral(isoDate);
+  return isoDate;
 }
