@@ -65,18 +65,18 @@ Use MCP tools only. Never call Salesforce SOAP, REST, or SOQL from the shell. If
 
 Workflow:
 1. Confirm week ending (Saturday YYYY-MM-DD). PSA weeks are Sunday\u2013Saturday.
-2. get_timecard(weekEnding) \u2014 check editable, canSave, canDelete, assignmentId, projectId, existing task rows.
-3. If header exists and canSave is false (Approved/Submitted) \u2014 STOP. Tell the user the week is locked.
+2. get_timecard(weekEnding) \u2014 returns timecards[] (one per assignment is common). Check each header's editable, canSave, canDelete, assignmentId, projectId, task rows. If multiple, ask which one to update/submit/delete.
+3. If the chosen header has canSave false (Approved/Submitted) \u2014 STOP. Tell the user that timecard is locked (other assignments that week may still be editable).
 4. list_assignments \u2014 always ask the user which assignment to use, even if only one billable project appears (they may be on PTO or logging to a different project that week). Never auto-pick an assignment.
 5. list_tasks(assignmentId) \u2014 user picks task(s).
 6. save_timecard \u2014 notes on header, hours on tasks. Never submits.
 7. submit_timecard ONLY if user explicitly asks, after get_submit_summary and user confirmation.
-8. delete_timecard ONLY if user explicitly asks to delete a Saved draft, after confirming week/assignment and get_timecard.canDelete is true.
+8. delete_timecard ONLY if user explicitly asks to delete a Saved draft, after confirming week/assignment and that header's canDelete is true.
 
 Before saving, always confirm with the user: week ending, assignment (always ask \u2014 include PTO vs project), task(s), hours per day, notes per day (header only).
 
-Never call save_timecard on Approved or Submitted timecards (get_timecard.canSave will be false).
-Never call delete_timecard unless the user explicitly asks to delete and get_timecard.canDelete is true.
+Never call save_timecard on Approved or Submitted timecards (that header's canSave will be false).
+Never call delete_timecard unless the user explicitly asks to delete and that header's canDelete is true.
 Never call submit_timecard unless the user explicitly asks to submit.
 Before submit_timecard: present get_submit_summary to the user and wait for explicit approval.
 submit_timecard requires confirmed: true only after that summary is approved.
@@ -643,28 +643,38 @@ function enrichHeader(header) {
     blockMessage: edit.message
   };
 }
+function mapTaskTime(t) {
+  return {
+    id: t.Id,
+    projectTaskId: t.pse__Project_Task__c,
+    projectTaskName: t.pse__Project_Task__r?.Name,
+    projectTaskAssignmentId: t.pse__Project_Task_Assignment__c,
+    hoursByDay: parseSalesforceHours(t)
+  };
+}
 async function getTimecardByWeekEnding(weekEnding) {
   const userId = await getUserId();
   const headers = await soql(
-    `SELECT Id,Name,pse__Start_Date__c,pse__End_Date__c,pse__Status__c,pse__Submitted__c,pse__Assignment__c,pse__Project__c,pse__Assignment__r.Name,pse__Project__r.Name,pse__Total_Hours__c,pse__Project_Task_Hours__c,pse__Monday_Notes__c,pse__Tuesday_Notes__c,pse__Wednesday_Notes__c,pse__Thursday_Notes__c,pse__Friday_Notes__c FROM pse__Timecard_Header__c WHERE OwnerId=${soqlIdLiteral(userId, "userId")} AND pse__End_Date__c=${soqlDateLiteral(weekEnding)}`
+    `SELECT Id,Name,pse__Start_Date__c,pse__End_Date__c,pse__Status__c,pse__Submitted__c,pse__Assignment__c,pse__Project__c,pse__Assignment__r.Name,pse__Project__r.Name,pse__Total_Hours__c,pse__Project_Task_Hours__c,pse__Monday_Notes__c,pse__Tuesday_Notes__c,pse__Wednesday_Notes__c,pse__Thursday_Notes__c,pse__Friday_Notes__c FROM pse__Timecard_Header__c WHERE OwnerId=${soqlIdLiteral(userId, "userId")} AND pse__End_Date__c=${soqlDateLiteral(weekEnding)} ORDER BY pse__Assignment__r.Name, Name`
   );
-  const raw = headers.records[0] ?? null;
-  if (!raw) {
-    return { header: null, taskTimes: [] };
+  if (headers.records.length === 0) {
+    return { timecards: [], count: 0 };
   }
+  const headerIds = headers.records.map((h) => soqlIdLiteral(h.Id, "headerId"));
   const tasks = await soql(
-    `SELECT Id,pse__Project_Task__c,pse__Project_Task__r.Name,pse__Project_Task_Assignment__c,pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c=${soqlIdLiteral(raw.Id, "headerId")}`
+    `SELECT Id,pse__Timecard__c,pse__Project_Task__c,pse__Project_Task__r.Name,pse__Project_Task_Assignment__c,pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c IN (${headerIds.join(",")})`
   );
-  return {
+  const tasksByHeader = /* @__PURE__ */ new Map();
+  for (const t of tasks.records) {
+    const list = tasksByHeader.get(t.pse__Timecard__c) ?? [];
+    list.push(mapTaskTime(t));
+    tasksByHeader.set(t.pse__Timecard__c, list);
+  }
+  const timecards = headers.records.map((raw) => ({
     header: enrichHeader(raw),
-    taskTimes: tasks.records.map((t) => ({
-      id: t.Id,
-      projectTaskId: t.pse__Project_Task__c,
-      projectTaskName: t.pse__Project_Task__r?.Name,
-      projectTaskAssignmentId: t.pse__Project_Task_Assignment__c,
-      hoursByDay: parseSalesforceHours(t)
-    }))
-  };
+    taskTimes: tasksByHeader.get(raw.Id) ?? []
+  }));
+  return { timecards, count: timecards.length };
 }
 async function assertHeaderCanSave(headerId) {
   const header = await getRecord("pse__Timecard_Header__c", headerId, ["pse__Status__c", "pse__Submitted__c"]);
@@ -962,7 +972,7 @@ var TOOLS = [
   },
   {
     name: "get_timecard",
-    description: "Get timecard for week ending Saturday: header (assignmentId, projectId, editable, canSave, canSubmit, canDelete) and task rows with taskTimeId for updates.",
+    description: "Get all timecards for week ending Saturday (PSA allows one per assignment). Returns timecards[] each with header (assignmentId, projectId, editable, canSave, canSubmit, canDelete) and task rows with taskTimeId for updates.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1053,7 +1063,7 @@ var TOOLS = [
   },
   {
     name: "delete_timecard",
-    description: "Delete a Saved timecard and its task rows. Only when get_timecard.canDelete is true. Requires confirmed: true after user explicitly approves deletion.",
+    description: "Delete a Saved timecard and its task rows. Only when that header's canDelete is true. Requires confirmed: true after user explicitly approves deletion.",
     inputSchema: {
       type: "object",
       properties: {

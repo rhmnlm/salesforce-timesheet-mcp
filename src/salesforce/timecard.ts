@@ -182,30 +182,51 @@ export function enrichHeader(header: TimecardHeaderRow): EnrichedHeader {
   };
 }
 
+export interface TimecardEntry {
+  header: EnrichedHeader;
+  taskTimes: Array<Record<string, unknown>>;
+}
+
+function mapTaskTime(t: TaskTimeRow): Record<string, unknown> {
+  return {
+    id: t.Id,
+    projectTaskId: t.pse__Project_Task__c,
+    projectTaskName: t.pse__Project_Task__r?.Name,
+    projectTaskAssignmentId: t.pse__Project_Task_Assignment__c,
+    hoursByDay: parseSalesforceHours(t as unknown as Record<string, unknown>),
+  };
+}
+
 export async function getTimecardByWeekEnding(
   weekEnding: string,
-): Promise<{ header: EnrichedHeader | null; taskTimes: Array<Record<string, unknown>> }> {
+): Promise<{ timecards: TimecardEntry[]; count: number }> {
   const userId = await getUserId();
   const headers = await soql<TimecardHeaderRow>(
-    `SELECT Id,Name,pse__Start_Date__c,pse__End_Date__c,pse__Status__c,pse__Submitted__c,pse__Assignment__c,pse__Project__c,pse__Assignment__r.Name,pse__Project__r.Name,pse__Total_Hours__c,pse__Project_Task_Hours__c,pse__Monday_Notes__c,pse__Tuesday_Notes__c,pse__Wednesday_Notes__c,pse__Thursday_Notes__c,pse__Friday_Notes__c FROM pse__Timecard_Header__c WHERE OwnerId=${soqlIdLiteral(userId, "userId")} AND pse__End_Date__c=${soqlDateLiteral(weekEnding)}`,
+    `SELECT Id,Name,pse__Start_Date__c,pse__End_Date__c,pse__Status__c,pse__Submitted__c,pse__Assignment__c,pse__Project__c,pse__Assignment__r.Name,pse__Project__r.Name,pse__Total_Hours__c,pse__Project_Task_Hours__c,pse__Monday_Notes__c,pse__Tuesday_Notes__c,pse__Wednesday_Notes__c,pse__Thursday_Notes__c,pse__Friday_Notes__c FROM pse__Timecard_Header__c WHERE OwnerId=${soqlIdLiteral(userId, "userId")} AND pse__End_Date__c=${soqlDateLiteral(weekEnding)} ORDER BY pse__Assignment__r.Name, Name`,
   );
-  const raw = headers.records[0] ?? null;
-  if (!raw) {
-    return { header: null, taskTimes: [] };
+  if (headers.records.length === 0) {
+    return { timecards: [], count: 0 };
   }
-  const tasks = await soql<TaskTimeRow>(
-    `SELECT Id,pse__Project_Task__c,pse__Project_Task__r.Name,pse__Project_Task_Assignment__c,pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c=${soqlIdLiteral(raw.Id, "headerId")}`,
+
+  const headerIds = headers.records.map((h) => soqlIdLiteral(h.Id, "headerId"));
+  type TaskTimeWithHeader = TaskTimeRow & { pse__Timecard__c: string };
+  const tasks = await soql<TaskTimeWithHeader>(
+    `SELECT Id,pse__Timecard__c,pse__Project_Task__c,pse__Project_Task__r.Name,pse__Project_Task_Assignment__c,pse__Sunday_Hours__c,pse__Monday_Hours__c,pse__Tuesday_Hours__c,pse__Wednesday_Hours__c,pse__Thursday_Hours__c,pse__Friday_Hours__c,pse__Saturday_Hours__c FROM pse__Task_Time__c WHERE pse__Timecard__c IN (${headerIds.join(",")})`,
   );
-  return {
+
+  const tasksByHeader = new Map<string, Record<string, unknown>[]>();
+  for (const t of tasks.records) {
+    const list = tasksByHeader.get(t.pse__Timecard__c) ?? [];
+    list.push(mapTaskTime(t));
+    tasksByHeader.set(t.pse__Timecard__c, list);
+  }
+
+  const timecards = headers.records.map((raw) => ({
     header: enrichHeader(raw),
-    taskTimes: tasks.records.map((t) => ({
-      id: t.Id,
-      projectTaskId: t.pse__Project_Task__c,
-      projectTaskName: t.pse__Project_Task__r?.Name,
-      projectTaskAssignmentId: t.pse__Project_Task_Assignment__c,
-      hoursByDay: parseSalesforceHours(t as unknown as Record<string, unknown>),
-    })),
-  };
+    taskTimes: tasksByHeader.get(raw.Id) ?? [],
+  }));
+
+  return { timecards, count: timecards.length };
 }
 
 export async function assertHeaderCanSave(headerId: string): Promise<void> {

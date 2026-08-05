@@ -53,7 +53,7 @@ const TOOLS = [
   {
     name: "get_timecard",
     description:
-      "Get timecard for week ending Saturday: header (assignmentId, projectId, editable, canSave, canSubmit, canDelete) and task rows with taskTimeId for updates.",
+      "Get all timecards for week ending Saturday (PSA allows one per assignment). Returns timecards[] each with header (assignmentId, projectId, editable, canSave, canSubmit, canDelete) and task rows with taskTimeId for updates.",
     inputSchema: {
       type: "object",
       properties: {
@@ -148,7 +148,7 @@ const TOOLS = [
   {
     name: "delete_timecard",
     description:
-      "Delete a Saved timecard and its task rows. Only when get_timecard.canDelete is true. Requires confirmed: true after user explicitly approves deletion.",
+      "Delete a Saved timecard and its task rows. Only when that header's canDelete is true. Requires confirmed: true after user explicitly approves deletion.",
     inputSchema: {
       type: "object",
       properties: {
